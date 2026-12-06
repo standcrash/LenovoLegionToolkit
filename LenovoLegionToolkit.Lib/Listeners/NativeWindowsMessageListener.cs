@@ -368,7 +368,7 @@ public class NativeWindowsMessageListener : NativeWindow, IListener<NativeWindow
 
         _smartFnLockController.OnKeyboardEvent(wParam.Value, kbStruct);
 
-        if (wParam.Value != PInvoke.WM_KEYUP)
+        if (wParam.Value is not (PInvoke.WM_KEYDOWN or PInvoke.WM_KEYUP))
             return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
 
         if (kbStruct.vkCode == (ulong)VIRTUAL_KEY.VK_CAPITAL)
