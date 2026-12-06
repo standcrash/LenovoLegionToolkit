@@ -48,6 +48,8 @@ public class NativeWindowsMessageListener : NativeWindow, IListener<NativeWindow
 
     private bool _lastCapslockState;
     private bool _lastNumlockState;
+    private bool _capslockHeld;
+    private bool _numlockHeld;
 
     public bool IsMonitorOn { get; private set; }
     public bool IsLidOpen { get; private set; }
@@ -218,7 +220,7 @@ public class NativeWindowsMessageListener : NativeWindow, IListener<NativeWindow
 
         if (m.Msg == WM_APP_CHECK_CAPS)
         {
-            var isOn = (PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_CAPITAL) & 0x1) != 0;
+            var isOn = m.WParam != 0 ? m.LParam != 0 : (PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_CAPITAL) & 0x1) != 0;
             if (isOn != _lastCapslockState)
             {
                 _lastCapslockState = isOn;
@@ -229,7 +231,7 @@ public class NativeWindowsMessageListener : NativeWindow, IListener<NativeWindow
 
         if (m.Msg == WM_APP_CHECK_NUMLOCK)
         {
-            var isOn = (PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_NUMLOCK) & 0x1) != 0;
+            var isOn = m.WParam != 0 ? m.LParam != 0 : (PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_NUMLOCK) & 0x1) != 0;
             if (isOn != _lastNumlockState)
             {
                 _lastNumlockState = isOn;
@@ -371,14 +373,43 @@ public class NativeWindowsMessageListener : NativeWindow, IListener<NativeWindow
         if (wParam.Value is not (PInvoke.WM_KEYDOWN or PInvoke.WM_KEYUP))
             return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
 
+        var isKeyDown = wParam.Value == PInvoke.WM_KEYDOWN;
+
         if (kbStruct.vkCode == (ulong)VIRTUAL_KEY.VK_CAPITAL)
-            PInvoke.PostMessage(new HWND(Handle), WM_APP_CHECK_CAPS, 0, 0);
+            OnLockKey(VIRTUAL_KEY.VK_CAPITAL, WM_APP_CHECK_CAPS, isKeyDown, ref _capslockHeld);
 
         if (kbStruct.vkCode == (ulong)VIRTUAL_KEY.VK_NUMLOCK)
-            PInvoke.PostMessage(new HWND(Handle), WM_APP_CHECK_NUMLOCK, 0, 0);
+            OnLockKey(VIRTUAL_KEY.VK_NUMLOCK, WM_APP_CHECK_NUMLOCK, isKeyDown, ref _numlockHeld);
 
         return PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
     }
+
+    private void OnLockKey(VIRTUAL_KEY key, uint checkMessage, bool isKeyDown, ref bool held)
+    {
+        if (!isKeyDown)
+        {
+            held = false;
+            PInvoke.PostMessage(new HWND(Handle), checkMessage, 0, 0);
+            return;
+        }
+
+        // ignore auto-repeat while the key is held
+        if (held)
+            return;
+
+        held = true;
+
+        // IME shortcuts like Shift/Ctrl/Alt+Caps Lock don't toggle anything (#310), key up handles those
+        if (IsKeyPressed(VIRTUAL_KEY.VK_SHIFT) || IsKeyPressed(VIRTUAL_KEY.VK_CONTROL) || IsKeyPressed(VIRTUAL_KEY.VK_MENU))
+            return;
+
+        // GetKeyState only picks up the new toggle state on the next key event (the key up),
+        // so on key down the new state is the opposite of what it reports now. Key up still corrects it if this was wrong.
+        var willBeOn = (PInvoke.GetKeyState((int)key) & 0x1) == 0;
+        PInvoke.PostMessage(new HWND(Handle), checkMessage, 1, willBeOn ? 1 : 0);
+    }
+
+    private static bool IsKeyPressed(VIRTUAL_KEY key) => (PInvoke.GetKeyState((int)key) & 0x8000) != 0;
 
     private static unsafe HDEVNOTIFY RegisterDeviceNotification(IntPtr handle)
     {
